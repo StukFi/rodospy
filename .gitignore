@@ -2,3 +2,4 @@
 *.swp
 venv
 src/rodospy.egg-info/
+build

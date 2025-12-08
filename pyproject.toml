@@ -1,3 +1,29 @@
 [build-system]
-requires = ['setuptools>=42']
-build-backend = 'setuptools.build_meta'
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rodospy"
+version = "2.1"
+description = "Read GIS data & metadata from JRodos REST and GeoServer WPS"
+readme = "README.md"
+license = { file = "LICENSE.txt" }
+requires-python = ">=3.8"
+authors = [{ name = "Tuomas Peltonen", email = "tuomas.peltonen@stuk.fi" }]
+
+# Core run-time deps (align with README)
+dependencies = [
+  "OWSLib",
+  "numpy",
+  "GDAL",            # see GDAL notes below
+  "python-dateutil",
+  "python-slugify"
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]   # Basemap is deprecated; keep it out unless truly required
+
+# Tell setuptools to find packages inside src/
+[tool.setuptools.packages.find]
+where = ["src"]
+
