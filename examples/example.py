@@ -12,34 +12,33 @@ settings = {
         "url": "http://localhost:8080/jrodos-rest-1.2-SNAPSHOT/jrodos"
     }
 }
+from rodospy import rodospy
+import logging
 
-try:
-    from rodospy import *
-except ImportError: 
-    import sys, os.path
-    sys.path.append(os.path.abspath('../'))
-    sys.path.append(os.path.abspath('.'))
-    from rodospy import *
+# Configure the logging system
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
 
-# set debug level logging
-#logger.setLevel(logging.DEBUG)
-logger.setLevel(logging.ERROR)
+# Create a logger instance for your current module
+logger = logging.getLogger(__name__)
 
 # create connection
-rodos = RodosConnection( settings )
+rodos = rodospy.RodosConnection( settings )
 # list projects available
 # filters can be used but they are not required
 #projects = rodos.projects_old( )
 projects = rodos.projects
 
 
-# Choose the latest project where model chain is "LSMC+EMERSIM+DEPOM+FDMT"
+# Choose the latest project where model chain is "LSMC"
 project = rodos.get_projects(filters={"modelchainname":
-                                      "LSMC+EMERSIM+DEPOM+FDMT"})[-1]
+                                      "LSMC"})[-1]
 
 # Get LSMC task
 task = project.get_tasks({"modelwrappername":"LSMC"})[0]
-
 gamma_dose_rate = task.total_gamma_dose_rate
 
 if __name__=="__main__":
