@@ -13,20 +13,21 @@ settings = {
     }
 }
 
-try:
-    from rodospy import *
-except ImportError: 
-    import sys, os.path
-    sys.path.append(os.path.abspath('../'))
-    sys.path.append(os.path.abspath('.'))
-    from rodospy import *
+from rodospy import rodospy
+import logging
 
-# set debug level logging
-#logger.setLevel(logging.DEBUG)
-logger.setLevel(logging.ERROR)
+# Configure the logging system
+logging.basicConfig(
+    level=logging.DEBUG,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+
+# Create a logger instance for your current module
+logger = logging.getLogger(__name__)
 
 # create connection
-rodos = RodosConnection( settings )
+rodos = rodospy.RodosConnection( settings )
 # list projects available
 # filters can be used but they are not required
 #projects = rodos.projects_old( )

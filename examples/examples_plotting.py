@@ -6,6 +6,7 @@ from matplotlib.colors import LogNorm
 from matplotlib.patches import Polygon
 from matplotlib.collections import PatchCollection
 import numpy as np
+import os
 
 # search for max value of gamma dose rate
 gamma_max = gamma_dose_rate.max()
@@ -30,8 +31,8 @@ Map = Basemap(llcrnrlon=bbox[0]-0.5,
               urcrnrlat=bbox[3]+0.5,
               resolution='h', 
               projection='stere', 
-              lat_0 = (bbox[3]-bbox[1]), 
-              lon_0 = (bbox[2]-bbox[0]),
+              lat_0 = (bbox[1]+bbox[3])/2.0, 
+              lon_0 = (bbox[0]+bbox[2])/2.0,
               )
 Map.drawmapboundary(fill_color='aqua')
 Map.fillcontinents(color='#ddaa66',lake_color='aqua')
@@ -54,7 +55,7 @@ for info, shape in zip(Map.out_info, Map.out):
     value = info["Value"]
     values.append( value)
     color = cmap(norm(value))
-    patches.append ( Polygon ( np.array(shape), True, color=color))
+    patches.append ( Polygon ( np.array(shape), closed=True, color=color))
 
 pc = PatchCollection(patches, 
                      match_original=True,
@@ -63,7 +64,7 @@ pc = PatchCollection(patches,
                      zorder=2)
 ax.add_collection(pc)
 sm = plt.cm.ScalarMappable ( cmap=cmap, norm=norm)
-sm.set_array( [0,gamma_max] )
+sm.set_array( [0,gamma_max_value] )
 fig.colorbar(sm,ax=ax)
 plt.title(gamma_dose_rate.name + " (" +
           gamma_dose_rate.unit + ")")

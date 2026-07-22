@@ -133,16 +133,17 @@ organ = {
 }
 
 nuclide_groups = {
+    "nam1": "Am-241",
     "nces": "cesium isotopes",
     "niod": "iodine isotopes",
     "nstr": "strontium isotopes",
     "nalp": "alpha isotopes",
     "nbam": "Ba-137m",
     "nba0": "Ba-140",
-    "ncm4": "Cm-242",
+    "ncm2": "Cm-242",
     "ncm4": "Cm-244",
     "ncs4": "Cs-134",
-    "ncs4": "Cs-136",
+    "ncs6": "Cs-136",
     "ncs7": "Cs-137",
     "nii1": "I-131",
     "nii2": "I-132",
@@ -543,7 +544,7 @@ class Task(object):
                     self.foodstuff_screening = i
                 # feedstuff related data items
                 elif dataitem=="Feedstuff activities":
-                    f = feedstuff[tree_str[0]]
+                    f = feedstuff.get(tree_str[0], tree_str[0])
                     if not f in self.feedstuff_activity:
                         self.feedstuff_activity[f] = {}
                     if "pro" in tree_str[1]:
@@ -552,10 +553,10 @@ class Task(object):
                         p = "raw products"
                     if not p in  self.feedstuff_activity[f]:
                         self.feedstuff_activity[f][p] = {}
-                    n = nuclide_groups[tree_str[2]]
+                    n = nuclide_groups.get(tree_str[2], tree_str[2])
                     if not n in  self.feedstuff_activity[f][p]:
                         self.feedstuff_activity[f][p][n] = {}
-                    t = dose_type[tree_str[3]]
+                    t = dose_type.get(tree_str[3], tree_str[3])
                     if not t in  self.feedstuff_activity[f][p][n]:
                         self.feedstuff_activity[f][p][n][t] = {}
                     if "tmax" in tree[4]:
@@ -568,7 +569,7 @@ class Task(object):
                     self.feedstuff_activity[f][p][n][t][m] = i
                 # foodstuff (very similar to feedstuff)
                 elif dataitem=="Foodstuff activities":
-                    f = foodstuff[tree_str[0]]
+                    f = foodstuff.get(tree_str[0], tree_str[0])
                     if not f in self.foodstuff_activity:
                         self.foodstuff_activity[f] = {}
                     if "pro" in tree_str[1]:
@@ -577,10 +578,10 @@ class Task(object):
                         p = "raw products"
                     if not p in self.foodstuff_activity[f]:
                         self.foodstuff_activity[f][p] = {}
-                    n = nuclide_groups[tree_str[2]]
+                    n = nuclide_groups.get(tree_str[2], tree_str[2])
                     if not n in  self.foodstuff_activity[f][p]:
                         self.foodstuff_activity[f][p][n] = {}
-                    t = dose_type[tree_str[3]]
+                    t = dose_type.get(tree_str[3], tree_str[3])
                     if not t in self.foodstuff_activity[f][p][n]:
                         self.foodstuff_activity[f][p][n][t] = {}
                     if "tmax" in tree_str[4]:
@@ -598,7 +599,7 @@ class Task(object):
                     # every result has organ 
                     if not d in self.longer_term_dose:
                         self.longer_term_dose[d] = {}
-                    o = organ[tree_str[0]]
+                    o = organ.get(tree_str[0], tree_str[0])
                     if not o in  self.longer_term_dose[d]:
                         self.longer_term_dose[d][o] = {}
                     if result_type=="product,foodstuff,nuclide,inttime": # ingestion
@@ -608,53 +609,53 @@ class Task(object):
                             p = "raw products"
                         if not p in self.longer_term_dose[d][o]:
                             self.longer_term_dose[d][o][p] = {}
-                        f = dose_foodstuff[tree_str[2]]
+                        f = dose_foodstuff.get(tree_str[2], tree_str[2])
                         if not f in self.longer_term_dose[d][o][p]:
                             self.longer_term_dose[d][o][p][f] = {}
-                        n = dose_nuclides[tree_str[3]]
+                        n = dose_nuclides.get(tree_str[3], tree_str[3])
                         if not n in self.longer_term_dose[d][o][p][f]:
                             self.longer_term_dose[d][o][p][f][n] = {}
-                        a = ages[tree_str[4]]
+                        a = ages.get(tree_str[4], tree_str[4])
                         if not a in self.longer_term_dose[d][o][p][f][n]:
                             self.longer_term_dose[d][o][p][f][n][a] = {}
-                        it = inttimes[tree_str[5]]
+                        it = inttimes.get(tree_str[5], tree_str[5])
                         # TODO: time dependent results temporarily disabled
                         if it=="time dependent":
                             continue
                         self.longer_term_dose[d][o][p][f][n][a][it] = i
                     elif result_type=="nuclide,dose_type": # cloud, skin, groud (short)
-                        n = dose_nuclides[tree_str[1]]
+                        n = dose_nuclides.get(tree_str[1], tree_str[1])
                         if not n in self.longer_term_dose[d][o]:
                             self.longer_term_dose[d][o][n] = {}
-                        a = ages[tree_str[2]]
+                        a = ages.get(tree_str[2], tree_str[2])
                         if not a in self.longer_term_dose[d][o][n]:
                             self.longer_term_dose[d][o][n][a] = {}
-                        dt = dose_type[tree_str[3]]
+                        dt = dose_type.get(tree_str[3], tree_str[3])
                         self.longer_term_dose[d][o][n][a][dt] = i
                     elif result_type=="nuclide,dose_type,inttime": # ground
-                        n = dose_nuclides[tree_str[1]]
+                        n = dose_nuclides.get(tree_str[1], tree_str[1])
                         if not n in self.longer_term_dose[d][o]:
                             self.longer_term_dose[d][o][n] = {}
-                        a = ages[tree_str[2]]
+                        a = ages.get(tree_str[2], tree_str[2])
                         if not a in self.longer_term_dose[d][o][n]:
                             self.longer_term_dose[d][o][n][a] = {}
-                        dt = dose_type[tree_str[3]]
+                        dt = dose_type.get(tree_str[3], tree_str[3])
                         if not dt in self.longer_term_dose[d][o][n][a].keys():
                             self.longer_term_dose[d][o][n][a][dt] = {}
-                        it = inttimes[tree_str[4]]
+                        it = inttimes.get(tree_str[4], tree_str[4])
                         # TODO: time dependent results temporarily disabled
                         if it=="time dependent":
                             continue
                         self.longer_term_dose[d][o][n][a][dt][it] = i
                     elif result_type=="foodstuff,nuclide,dose_type,inttime":
                         # ['oeff', 'fsum', 'niod', 'aadu', 'epot', 'Time']
-                        f = dose_foodstuff[tree_str[1]]
+                        f = dose_foodstuff.get(tree_str[1], tree_str[1])
                         if not f in self.longer_term_dose[d][o]:
                             self.longer_term_dose[d][o][f] = {}
-                        n = dose_nuclides[tree_str[2]]
+                        n = dose_nuclides.get(tree_str[2], tree_str[2])
                         if not n in self.longer_term_dose[d][o][f]:
                             self.longer_term_dose[d][o][f][n] = {}
-                        a = ages[tree_str[3]]
+                        a = ages.get(tree_str[3], tree_str[3])
                         if not a in self.longer_term_dose[d][o][f][n].keys():
                             self.longer_term_dose[d][o][f][n][a] = {}
                         dt = dose_type[tree_str[4]]
