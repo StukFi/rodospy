@@ -15,7 +15,9 @@ authors = [{ name = "Tuomas Peltonen", email = "tuomas.peltonen@stuk.fi" }]
 dependencies = [
   "OWSLib",
   "numpy",
-  "GDAL",            # see GDAL notes below
+  "geopandas",
+  "shapely",
+  "pyproj",
   "python-dateutil",
   "python-slugify"
 ]

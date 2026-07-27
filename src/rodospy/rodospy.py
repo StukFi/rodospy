@@ -1,10 +1,4 @@
 from owslib.wps import WebProcessingService
-try:
-    import ogr
-    import osr
-except ImportError:
-    from osgeo import ogr
-    from osgeo import osr
 import os
 import sqlite3
 import shutil
@@ -22,6 +16,10 @@ import xml.etree.ElementTree as ET
 import xml.dom.minidom as minidom
 from pathlib import Path
 import numpy as n
+import geopandas as gpd
+import shapely.geometry as sg
+from shapely.geometry import Point, Polygon, LineString
+
 # standard logging
 import logging
 logger = logging.getLogger('rodospy')
@@ -41,14 +39,6 @@ xml_headers = { 'Content-Type': 'application/xml' }
 # Add formatting and handlers as needed
 owslib_log = logging.getLogger('owslib')
 owslib_log.setLevel(logging.DEBUG)
-
-# GDAL constants
-wgs84_cs = osr.SpatialReference()
-#wgs84_cs.ImportFromEPSG(4326)
-wgs84_cs.ImportFromProj4("+proj=longlat +ellps=WGS84 +datum=WGS84 +no_defs")
-gml_driver = ogr.GetDriverByName('GML')
-gpkg_driver = ogr.GetDriverByName('GPKG')
-shapefile_driver = ogr.GetDriverByName('ESRI Shapefile')
 
 # JRODOS metadata
 feedstuff = {
@@ -696,17 +686,26 @@ class GridSeries(object):
 
     def times(self):
         "Read timestamps of data"
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(1) # data layer
+        gdf = gpd.read_file(self.gpkg_file(), layer="data")
+        if "Time" not in gdf.columns:
+            return []
+        raw_times = sorted(gdf["Time"].dropna().unique())
         times = []
-        for feature in layer:
-            time_value = feature.GetField ( "Time" )
-            #unique times
-            if not time_value in times:
-                times.append(time_value)
-        times.sort()
-        # convert epoch times to datetime objects
-        return list(map(datetime.utcfromtimestamp,times))
+        for t in raw_times:
+            if isinstance(t, (int, float, n.integer, n.floating)):
+                dt = datetime.fromtimestamp(int(t), timezone.utc)
+            elif isinstance(t, datetime):
+                dt = t
+            elif isinstance(t, n.datetime64):
+                dt = t.astype('M8[s]').astype(datetime)
+            else:
+                try:
+                    dt = datetime.fromtimestamp(int(t), timezone.utc)
+                except Exception:
+                    dt = parse(str(t))
+            if dt not in times:
+                times.append(dt)
+        return times
 
     def levels(self):
         "TODO"
@@ -790,203 +789,208 @@ class GridSeries(object):
 
     def envelope(self):
         "Get the bbox of data"
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(0) # grid
-        return layer.GetExtent()    
+        gdf = gpd.read_file(self.gpkg_file(), layer="grid")
+        minx, miny, maxx, maxy = gdf.total_bounds
+        return (minx, maxx, miny, maxy)
 
-    def max(self,time_value=None):
+    def max(self, time_value=None):
         """
         Get max value and its lon/lat location
         Filter by time value is supported.
         """
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(2) # view
-        if time_value!=None:
-            epoch_time = int(time_value.timestamp())
-            layer.SetAttributeFilter( "Time={:d}".format(epoch_time) )
-        max_value = 0
-        geom_wkt = None
-        timestamp = None
-        for feature in layer:
-            value = feature.GetField("Value")
-            if value>max_value:
-                max_value = value
-                geom_wkt = feature.GetGeometryRef().ExportToWkt()
-                timestamp = feature.GetField("Time")
-        if geom_wkt!=None:
-            transform = osr.CoordinateTransformation(layer.GetSpatialRef(),wgs84_cs)
-            polygon = ogr.CreateGeometryFromWkt(geom_wkt)
-            # use point instead of polygon
-            point = polygon.PointOnSurface()
-            lon,lat,dummy = transform.TransformPoint(point.GetX(),point.GetY())
-        else:
-            lon,lat = None, None
-        if max_value>0:
-            if timestamp>0:
-                timestamp = datetime.utcfromtimestamp(timestamp)
-            else: # not really a timestamp
+        gdf = gpd.read_file(self.gpkg_file(), layer="view")
+        if time_value is not None and "Time" in gdf.columns:
+            if isinstance(time_value, datetime):
+                epoch_time = int(time_value.timestamp())
+                time_str = time_value.strftime("%Y-%m-%dT%H:%M:%SZ")
+            else:
+                epoch_time = int(time_value)
+                time_str = str(time_value)
+            gdf = gdf[(gdf["Time"] == epoch_time) | (gdf["Time"] == time_str) | (gdf["Time"] == time_value)]
+
+        if gdf.empty:
+            return (0, (None, None), None)
+
+        max_row = gdf.loc[gdf["Value"].idxmax()]
+        max_value = float(max_row["Value"])
+
+        if max_value > 0:
+            geom = max_row.geometry
+            if gdf.crs is not None:
+                geom_wgs84 = gpd.GeoSeries([geom], crs=gdf.crs).to_crs("EPSG:4326").iloc[0]
+            else:
+                geom_wgs84 = geom
+            
+            point = geom_wgs84.representative_point()
+            lon, lat = float(point.x), float(point.y)
+
+            t_val = max_row.get("Time")
+            if isinstance(t_val, (int, float, n.integer, n.floating)) and t_val > 0:
+                timestamp = datetime.fromtimestamp(int(t_val), timezone.utc)
+            elif isinstance(t_val, datetime):
+                timestamp = t_val
+            elif isinstance(t_val, n.datetime64):
+                timestamp = t_val.astype('M8[s]').astype(datetime)
+            elif isinstance(t_val, str):
+                try:
+                    timestamp = parse(t_val)
+                except Exception:
+                    timestamp = None
+            else:
                 timestamp = None
-        return (max_value,(lon,lat),timestamp)
+        else:
+            lon, lat = None, None
+            timestamp = None
 
-    def areaExceeding(self,value,time_value):
+        return (max_value, (lon, lat), timestamp)
+
+    def areaExceeding(self, value, time_value=None):
         "calculate area where value is exceeded"
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(2) # view
-        if time_value!=None:
-            epoch_time = int(time_value.timestamp())
-            layer.SetAttributeFilter( "Time={:d}".format(epoch_time) )
-        layer.SetAttributeFilter( "Value > %f" % value )
-        area = 0
-        for feature in layer:
-            area += feature.GetGeometryRef().GetArea()
-        return area
+        gdf = gpd.read_file(self.gpkg_file(), layer="view")
+        if time_value is not None and "Time" in gdf.columns:
+            if isinstance(time_value, datetime):
+                epoch_time = int(time_value.timestamp())
+                time_str = time_value.strftime("%Y-%m-%dT%H:%M:%SZ")
+            else:
+                epoch_time = int(time_value)
+                time_str = str(time_value)
+            gdf = gdf[(gdf["Time"] == epoch_time) | (gdf["Time"] == time_str) | (gdf["Time"] == time_value)]
 
-    def timeSeries(self,lon,lat):
-        "extract time series in singe point"
-        times = self.times
-        point = ogr.Geometry(ogr.wkbPoint)
-        point.AddPoint( lon,lat )
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(0) # grid
-        transform = osr.CoordinateTransformation(wgs84_cs,layer.GetSpatialRef())
-        point.Transform( transform )
-        found = False
-        for feature in layer:
-            data_geom = feature.GetGeometryRef()
-            if data_geom.Intersects( point ):
-                cell = float(feature.GetField("Cell"))
-                found = True
-                break
-        if not found:
+        gdf = gdf[gdf["Value"] > value]
+        if gdf.empty:
+            return 0.0
+        return float(gdf.geometry.area.sum())
+
+    def timeSeries(self, lon, lat):
+        "extract time series in single point"
+        grid_gdf = gpd.read_file(self.gpkg_file(), layer="grid")
+        point_wgs84 = gpd.GeoSeries([Point(lon, lat)], crs="EPSG:4326")
+        if grid_gdf.crs is not None:
+            point_target = point_wgs84.to_crs(grid_gdf.crs).iloc[0]
+        else:
+            point_target = point_wgs84.iloc[0]
+
+        match = grid_gdf[grid_gdf.geometry.intersects(point_target)]
+        if match.empty:
             return None
-        layer = gis_data.GetLayer(2) # view
-        layer.SetAttributeFilter( "cell={:d}".format(int(cell)) )
+
+        cell = match.iloc[0]["Cell"]
+
+        view_gdf = gpd.read_file(self.gpkg_file(), layer="view")
+        view_match = view_gdf[view_gdf["Cell"] == cell]
+
         values = {}
-        for feature in layer:
-            value = feature.GetField("Value")
-            t_value = feature.GetField("Time")
-            values[t_value] = value
-        # sort by time
+        for _, row in view_match.iterrows():
+            t_val = row["Time"]
+            v_val = float(row["Value"])
+            values[t_val] = v_val
+
         x = []
         y = []
         for key in sorted(values.keys()):
-            x.append(key)
+            if isinstance(key, (int, float, n.integer, n.floating)):
+                dt = datetime.fromtimestamp(int(key), timezone.utc)
+            elif isinstance(key, datetime):
+                dt = key
+            elif isinstance(key, n.datetime64):
+                dt = key.astype('M8[s]').astype(datetime)
+            else:
+                try:
+                    dt = parse(str(key))
+                except Exception:
+                    dt = key
+            x.append(dt)
             y.append(values[key])
-        return {"times": list(map(datetime.utcfromtimestamp,x)), 
-                "values": y, 
-                "unit": self.unit, 
-                "title": "{} at point ({},{})".format(self.name,
-                                                      "{0:.3f}".format(lon),
-                                                      "{0:.3f}".format(lat))
-                }
+
+        return {
+            "times": x,
+            "values": y,
+            "unit": getattr(self, "unit", ""),
+            "title": "{} at point ({},{})".format(self.name, f"{lon:.3f}", f"{lat:.3f}")
+        }
 
     def getBbox(self):
         "Get bounding box of data"
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(0) # grid
-        e = layer.GetExtent()
-        return (e[0],e[2],e[1],e[3])
+        gdf = gpd.read_file(self.gpkg_file(), layer="grid")
+        minx, miny, maxx, maxy = gdf.total_bounds
+        return (minx, miny, maxx, maxy)
 
     def getLonLatBoundaries(self):
         "get data boundaries"
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(0) # grid
-        e = layer.GetExtent()
-        transform = osr.CoordinateTransformation(layer.GetSpatialRef(),wgs84_cs)
-        ll = ogr.Geometry(ogr.wkbPoint)
-        ll.AddPoint( e[0],e[2] )
-        ur = ogr.Geometry(ogr.wkbPoint)
-        ur.AddPoint ( e[1], e[3] )
-        ll.Transform( transform )
-        ur.Transform( transform )
-        return (ll.GetX(),ll.GetY(),ur.GetX(),ur.GetY())
-    
+        gdf = gpd.read_file(self.gpkg_file(), layer="grid")
+        if gdf.crs is not None:
+            gdf_wgs84 = gdf.to_crs("EPSG:4326")
+        else:
+            gdf_wgs84 = gdf
+        minx, miny, maxx, maxy = gdf_wgs84.total_bounds
+        return (minx, miny, maxx, maxy)
+
     def getCentroid(self):
         "Get data bounding box centroid"
         bbox = self.getBbox()
-        ring = ogr.Geometry(ogr.wkbLinearRing)
-        ring.AddPoint( bbox[0], bbox[1] ) 
-        ring.AddPoint( bbox[0], bbox[3] )
-        ring.AddPoint( bbox[2], bbox[3] )
-        ring.AddPoint( bbox[2], bbox[1] )
-        ring.AddPoint( bbox[0], bbox[1] ) 
-        polygon = ogr.Geometry( ogr.wkbPolygon )
-        polygon.addGeometry (ring )
-        return polygon.Centroid()
+        poly = Polygon([(bbox[0], bbox[1]), (bbox[0], bbox[3]), (bbox[2], bbox[3]), (bbox[2], bbox[1])])
+        return poly.centroid
 
-    def valueAtDistance(self,center_lon,center_lat,distance_in_km):
+    def valueAtDistance(self, center_lon, center_lat, distance_in_km):
         "get maximum value in the distance of X meters. Center must be given also."
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(2) # view
-        point = ogr.Geometry(ogr.wkbPoint)
-        point.AddPoint( center_lon,center_lat )
-        transform = osr.CoordinateTransformation(wgs84_cs,layer.GetSpatialRef())
-        point.Transform( transform) 
-        x = point.GetX()
-        y = point.GetY()
-        ring = ogr.Geometry(ogr.wkbLineString)
-        for i in range(0,720): # circle line forms of 720 points
-            x_coord = x + ( n.cos (n.radians(i/2.0) ) * distance_in_km/2.0 * 1000 *2 )
-            y_coord = y + ( n.sin (n.radians(i/2.0) ) * distance_in_km/2.0 * 1000 *2 )
-            ring.AddPoint( x_coord, y_coord )
-        values = []
-        for feature in layer:
-            data_geom = feature.GetGeometryRef()
-            if data_geom.Intersects ( ring ):
-                values.append( feature.GetField("Value") )
-        if values==[]:
-            return {"max": None,
-                    "average": None,
-                    "min": None,
-                    "median": None,
-                    "percentile_90": None,
-                    "percentile_95": None,
-                    "percentile_80": None
-                    }
+        gdf = gpd.read_file(self.gpkg_file(), layer="view")
+        center_wgs84 = gpd.GeoSeries([Point(center_lon, center_lat)], crs="EPSG:4326")
+        if gdf.crs is not None:
+            center_target = center_wgs84.to_crs(gdf.crs).iloc[0]
+        else:
+            center_target = center_wgs84.iloc[0]
+
+        cx, cy = center_target.x, center_target.y
+        radius_m = distance_in_km * 1000.0
+        angles = n.radians(n.linspace(0, 360, 720))
+        circle_x = cx + radius_m * n.cos(angles)
+        circle_y = cy + radius_m * n.sin(angles)
+        circle_line = LineString(n.column_stack([circle_x, circle_y]))
+
+        intersecting = gdf[gdf.geometry.intersects(circle_line)]
+        values = list(intersecting["Value"])
+
+        if not values:
+            return {
+                "max": None, "average": None, "min": None, "median": None,
+                "percentile_90": None, "percentile_95": None, "percentile_80": None
+            }
         else:
             V = n.asarray(values)
-            return {"max": n.amax(V),
-                    "average": n.average(V),
-                    "min": n.amin(V),
-                    "median": n.percentile(V,50),
-                    "percentile_90": n.percentile(V,90),
-                    "percentile_95": n.percentile(V,95),
-                    "percentile_80": n.percentile(V,80)
-                    }
+            return {
+                "max": n.amax(V), "average": n.average(V), "min": n.amin(V),
+                "median": n.percentile(V, 50), "percentile_90": n.percentile(V, 90),
+                "percentile_95": n.percentile(V, 95), "percentile_80": n.percentile(V, 80)
+            }
 
-
-    def save_as_shapefile(self,output_dir=None, file_prefix="out", timestamp=None):
+    def save_as_shapefile(self, output_dir=None, file_prefix="out", timestamp=None):
         "Save as shape file. Can be used in map plotting etc"
-        gis_data = gpkg_driver.Open(self.gpkg_file())
-        layer = gis_data.GetLayer(2) # view
-        if timestamp!=None:
-            epoch_time = int(timestamp.timestamp())
-            layer.SetAttributeFilter( "Time={:d}".format(epoch_time) )
+        gdf = gpd.read_file(self.gpkg_file(), layer="view")
+        if timestamp is not None and "Time" in gdf.columns:
+            if isinstance(timestamp, datetime):
+                epoch_time = int(timestamp.timestamp())
+                time_str = timestamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+            else:
+                epoch_time = int(timestamp)
+                time_str = str(timestamp)
+            gdf = gdf[(gdf["Time"] == epoch_time) | (gdf["Time"] == time_str) | (gdf["Time"] == timestamp)]
+
         Path(output_dir).mkdir(parents=True, exist_ok=True)
-        shapefile_path = "{}/{}.shp".format(
-            output_dir,file_prefix)
-        # delete existing dataset
+        shapefile_path = os.path.join(output_dir, f"{file_prefix}.shp")
+
+        if gdf.crs is not None:
+            gdf = gdf.to_crs("EPSG:4326")
+
+        cols_to_keep = [c for c in ["Cell", "Time", "Value", "geometry"] if c in gdf.columns]
+        gdf_export = gdf[cols_to_keep]
+
         if os.path.exists(shapefile_path):
-            shapefile_driver.DeleteDataSource(shapefile_path)
-        data_source = shapefile_driver.CreateDataSource( shapefile_path)
-        srs = layer.GetSpatialRef()
-        shapefile_layer = data_source.CreateLayer( "jrodosexport",wgs84_cs,ogr.wkbPolygon)
-        fields = ( 
-            ("Cell", ogr.OFTInteger64),
-            ("Time", ogr.OFTInteger64), 
-            ("Value", ogr.OFTReal)
-        )
+            base = os.path.splitext(shapefile_path)[0]
+            for ext in ['.shp', '.shx', '.dbf', '.prj', '.cpg']:
+                if os.path.exists(base + ext):
+                    os.remove(base + ext)
 
-        for f in fields:
-            field_def = ogr.FieldDefn(f[0],f[1])
-            shapefile_layer.CreateField(field_def)
-
-        transform = osr.CoordinateTransformation(layer.GetSpatialRef(),wgs84_cs)
-        for feature in layer:
-            geom = feature.GetGeometryRef()
-            geom.Transform ( transform )
-            shapefile_layer.CreateFeature( feature )
-        data_source = None
+        gdf_export.to_file(shapefile_path, driver="ESRI Shapefile")
         return shapefile_path
 
     def save_as_gpkg_file(self, output_dir=None, file_prefix="out", filename=None, timestamp=None):
