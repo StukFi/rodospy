@@ -6,7 +6,9 @@ except ImportError:
     from osgeo import ogr
     from osgeo import osr
 import os
-from datetime import datetime, timedelta
+import sqlite3
+import shutil
+from datetime import datetime, timedelta, timezone
 from urllib.request import Request
 from urllib.request import urlopen
 import json
@@ -16,6 +18,8 @@ import zipfile
 from dateutil.parser import parse
 from slugify import slugify
 from xml.etree.ElementTree import XML, fromstring, tostring
+import xml.etree.ElementTree as ET
+import xml.dom.minidom as minidom
 from pathlib import Path
 import numpy as n
 # standard logging
@@ -718,7 +722,7 @@ class GridSeries(object):
                 threshold = -1
             else:
                 threshold = 1e-15
-            filename = self.save_gpkg(None,True,threshold,time_columns)
+            filename = self._save_gpkg(None,True,threshold,time_columns)
         return self.output_dir
     
     def gpkg_file(self,time_columns="0-"):
@@ -737,7 +741,7 @@ class GridSeries(object):
                 break
         return self.get_filepath() + "/" + filename
     
-    def save_gpkg(self,output_dir=None,force=True,threshold=None,time_columns="0-"):
+    def _save_gpkg(self,output_dir=None,force=True,threshold=None,time_columns="0-"):
         "Read and save GeoPackage file from WPS service"
         if output_dir==None:
             output_dir = self.output_dir
@@ -985,6 +989,232 @@ class GridSeries(object):
         data_source = None
         return shapefile_path
 
+    def save_as_gpkg_file(self, output_dir=None, file_prefix="out", filename=None, timestamp=None):
+        "Save as GeoPackage file converting integer timestamps to QGIS4 compliant DateTime format"
+        if filename is not None:
+            target_file = os.path.abspath(filename)
+        elif output_dir is not None:
+            if output_dir.endswith(".gpkg"):
+                target_file = os.path.abspath(output_dir)
+            else:
+                target_file = os.path.abspath(os.path.join(output_dir, f"{file_prefix}.gpkg"))
+        else:
+            target_file = os.path.abspath(os.path.join(self.output_dir, f"{file_prefix}.gpkg"))
+
+        Path(os.path.dirname(target_file)).mkdir(parents=True, exist_ok=True)
+        src_file = self.gpkg_file()
+
+        if os.path.abspath(src_file) != target_file:
+            shutil.copyfile(src_file, target_file)
+
+        conn = sqlite3.connect(target_file)
+        c = conn.cursor()
+
+        c.execute("SELECT name, sql FROM sqlite_master WHERE type='view'")
+        views = c.fetchall()
+        for v_name, _ in views:
+            c.execute(f'DROP VIEW IF EXISTS "{v_name}"')
+
+        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'gpkg_%' AND name != 'sqlite_sequence'")
+        tables = [r[0] for r in c.fetchall()]
+
+        for tbl in tables:
+            c.execute(f'PRAGMA table_info("{tbl}")')
+            cols = c.fetchall()
+
+            time_col = None
+            for col in cols:
+                col_name = col[1]
+                if col_name.lower() in ('time', 'timestamp', 'datetime'):
+                    time_col = col_name
+                    break
+
+            if not time_col:
+                continue
+
+            c.execute(f'SELECT "{time_col}" FROM "{tbl}" WHERE "{time_col}" IS NOT NULL LIMIT 1')
+            sample = c.fetchone()
+            if not sample:
+                continue
+            sample_val = sample[0]
+
+            is_epoch = False
+            if isinstance(sample_val, (int, float)):
+                is_epoch = True
+            elif isinstance(sample_val, str) and sample_val.isdigit():
+                is_epoch = True
+
+            if not is_epoch and timestamp is None:
+                continue
+
+            c.execute(f'SELECT name, sql FROM sqlite_master WHERE type="index" AND tbl_name="{tbl}" AND sql IS NOT NULL')
+            indices = c.fetchall()
+
+            col_defs = []
+            col_names = []
+            for col in cols:
+                c_name, c_type, c_notnull, c_dflt, c_pk = col[1], col[2], col[3], col[4], col[5]
+                col_names.append(c_name)
+                if c_name == time_col:
+                    c_type = 'DATETIME'
+
+                definition = f'"{c_name}" {c_type}'
+                if c_pk == 1:
+                    definition += ' PRIMARY KEY AUTOINCREMENT'
+                if c_notnull:
+                    definition += ' NOT NULL'
+                if c_dflt is not None:
+                    definition += f' DEFAULT {c_dflt}'
+                col_defs.append(definition)
+
+            create_sql = f'CREATE TABLE "{tbl}" (\n  ' + ',\n  '.join(col_defs) + '\n)'
+
+            temp_tbl = f"{tbl}_old_tmp"
+            c.execute(f'ALTER TABLE "{tbl}" RENAME TO "{temp_tbl}"')
+            c.execute(create_sql)
+
+            col_names_str = ', '.join([f'"{cn}"' for cn in col_names])
+            c.execute(f'SELECT {col_names_str} FROM "{temp_tbl}"')
+            rows = c.fetchall()
+
+            time_col_idx = col_names.index(time_col)
+            converted_rows = []
+
+            filter_ts = None
+            if timestamp is not None:
+                if isinstance(timestamp, datetime):
+                    filter_ts = int(timestamp.timestamp())
+                elif isinstance(timestamp, (int, float)):
+                    filter_ts = int(timestamp)
+
+            for r in rows:
+                r_list = list(r)
+                val = r_list[time_col_idx]
+
+                if val is not None:
+                    val_num = None
+                    if isinstance(val, (int, float)):
+                        val_num = int(val)
+                    elif isinstance(val, str) and val.isdigit():
+                        val_num = int(val)
+
+                    if filter_ts is not None and val_num is not None and val_num != filter_ts:
+                        continue
+
+                    if val_num is not None:
+                        dt = datetime.fromtimestamp(val_num, timezone.utc)
+                        r_list[time_col_idx] = dt.strftime('%Y-%m-%dT%H:%M:%SZ')
+                    elif isinstance(val, datetime):
+                        r_list[time_col_idx] = val.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+                converted_rows.append(r_list)
+
+            placeholders = ', '.join(['?'] * len(col_names))
+            c.executemany(f'INSERT INTO "{tbl}" ({col_names_str}) VALUES ({placeholders})', converted_rows)
+            c.execute(f'DROP TABLE "{temp_tbl}"')
+
+            for idx_name, idx_sql in indices:
+                c.execute(idx_sql)
+
+        for v_name, v_sql in views:
+            c.execute(v_sql)
+
+        conn.commit()
+        conn.close()
+        return target_file
+
+    def save_sld_as(self, output_dir=None, file_prefix="out", filename=None, layer_name="view"):
+        "Save SLD file fixed for QGIS4 compatibility"
+        if filename is not None:
+            target_file = os.path.abspath(filename)
+        elif output_dir is not None:
+            if output_dir.endswith(".sld"):
+                target_file = os.path.abspath(output_dir)
+            else:
+                target_file = os.path.abspath(os.path.join(output_dir, f"{file_prefix}.sld"))
+        else:
+            target_file = os.path.abspath(os.path.join(self.output_dir, f"{file_prefix}.sld"))
+
+        Path(os.path.dirname(target_file)).mkdir(parents=True, exist_ok=True)
+        src_file = self.sld_file()
+
+        tree = ET.parse(src_file)
+        root = tree.getroot()
+
+        def strip_ns(tag):
+            return tag.split('}')[-1] if '}' in tag else tag
+
+        def clean_tree(elem):
+            elem.tag = strip_ns(elem.tag)
+            elem.attrib = {strip_ns(k): v for k, v in elem.attrib.items()}
+            for child in list(elem):
+                clean_tree(child)
+
+        clean_tree(root)
+
+        if root.tag == 'UserStyle':
+            user_style = root
+        elif root.tag == 'StyledLayerDescriptor':
+            user_style = root.find('.//UserStyle')
+            if user_style is None:
+                user_style = root
+        else:
+            user_style = root
+
+        for elem in user_style.iter('CssParameter'):
+            lit = elem.find('Literal')
+            if lit is not None and lit.text is not None:
+                elem.text = lit.text.strip()
+                elem.remove(lit)
+
+        SLD_NS = 'http://www.opengis.net/sld'
+        OGC_NS = 'http://www.opengis.net/ogc'
+
+        OGC_TAGS = {'Filter', 'PropertyIsBetween', 'PropertyIsGreaterThanOrEqualTo',
+                    'PropertyIsLessThanOrEqualTo', 'PropertyIsEqualTo', 'PropertyIsNotEqualTo',
+                    'PropertyIsLessThan', 'PropertyIsGreaterThan', 'PropertyIsNull', 'PropertyIsLike',
+                    'PropertyName', 'LowerBoundary', 'UpperBoundary', 'Literal', 'And', 'Or', 'Not'}
+
+        def rebuild_with_ns(elem):
+            tag = elem.tag
+            if tag in OGC_TAGS:
+                new_elem = ET.Element(f'{{{OGC_NS}}}{tag}', elem.attrib)
+            else:
+                new_elem = ET.Element(f'{{{SLD_NS}}}{tag}', elem.attrib)
+            new_elem.text = elem.text
+            new_elem.tail = elem.tail
+            for child in elem:
+                new_elem.append(rebuild_with_ns(child))
+            return new_elem
+
+        sld_root = ET.Element(f'{{{SLD_NS}}}StyledLayerDescriptor', {
+            'version': '1.0.0',
+        })
+
+        named_layer = ET.SubElement(sld_root, f'{{{SLD_NS}}}NamedLayer')
+        name_elem = ET.SubElement(named_layer, f'{{{SLD_NS}}}Name')
+        name_elem.text = layer_name
+
+        new_user_style = rebuild_with_ns(user_style)
+        named_layer.append(new_user_style)
+
+        ET.register_namespace('', SLD_NS)
+        ET.register_namespace('ogc', OGC_NS)
+
+        xml_raw = ET.tostring(sld_root, encoding='utf-8')
+        dom = minidom.parseString(xml_raw)
+        pretty_xml = dom.toprettyxml(indent='  ', encoding='utf-8')
+
+        clean_lines = [line for line in pretty_xml.decode('utf-8').splitlines() if line.strip()]
+        final_xml = '\n'.join(clean_lines) + '\n'
+
+        with open(target_file, 'w', encoding='utf-8') as f:
+            f.write(final_xml)
+
+        return target_file
+
+    save_as_sld = save_sld_as
+
 class VectorGridSeries(object):
     "Series of vector grid results"
     # TODO: This is workaround only
@@ -1014,7 +1244,7 @@ class VectorGridSeries(object):
         "generate filepath if check if it does exists"
         if not os.path.isdir(self.output_dir):
             threshold = 1e-15
-            self.save_gpkg(None,True,threshold)
+            self._save_gpkg(None,True,threshold)
         return self.output_dir
     
     def gpkg_file(self):
@@ -1033,7 +1263,7 @@ class VectorGridSeries(object):
                 break
         return self.get_filepath() + "/" + filename
     
-    def save_gpkg(self,output_dir=None,force=True,threshold=None):
+    def _save_gpkg(self,output_dir=None,force=True,threshold=None):
         "Read and save GeoPackage file from WPS service"
         if output_dir==None:
             output_dir = self.output_dir
@@ -1078,3 +1308,6 @@ class VectorGridSeries(object):
             temp.close() 
         self.filepath = output_dir
         return self.filepath
+
+    save_sld_as = GridSeries.save_sld_as
+    save_as_sld = save_sld_as

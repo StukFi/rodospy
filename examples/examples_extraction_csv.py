@@ -24,35 +24,35 @@ for distance in (0.5,1,1.5,2,3,4,5,10,15,20,30,40,50):
             distance,
             "cloud",
             key,
-            task.cloud_dose[key].maxAtDistance(lon,lat,distance),
+            task.cloud_dose[key].valueAtDistance(lon,lat,distance),
         ])
     for key in task.ground_dose.keys():
         rows.append([
             distance,
             "ground",
             key,
-            task.ground_dose[key].maxAtDistance(lon,lat,distance),
+            task.ground_dose[key].valueAtDistance(lon,lat,distance),
         ])
     for key in task.total_dose.keys():
         rows.append([
             distance,
             "total_effective",
             key,
-            task.total_dose[key].maxAtDistance(lon,lat,distance),
+            task.total_dose[key].valueAtDistance(lon,lat,distance),
         ])
     for key in task.inhalation_dose.keys():
         rows.append([
             distance,
             "inhalation",
             key,
-            task.inhalation_dose[key].maxAtDistance(lon,lat,distance),
+            task.inhalation_dose[key].valueAtDistance(lon,lat,distance),
         ])
     for key in task.skin_dose.keys():
         rows.append([
             distance,
             "skin",
             key,
-            task.skin_dose[key].maxAtDistance(lon,lat,distance),
+            task.skin_dose[key].valueAtDistance(lon,lat,distance),
         ])
     
 with open('doses.csv', 'w', newline='') as file:
