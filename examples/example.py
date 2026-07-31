@@ -9,7 +9,8 @@ settings = {
     },
     "rest": {
         # TOMCAT rest service URL
-        "url": "http://localhost:8080/jrodos-rest-1.2-SNAPSHOT/jrodos"
+        #"url": "http://localhost:8080/jrodos-rest-1.2-SNAPSHOT/jrodos"
+        "url": "http://localhost:8700/jrodos"
     }
 }
 from rodospy import rodospy

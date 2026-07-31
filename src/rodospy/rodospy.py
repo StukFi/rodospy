@@ -337,8 +337,13 @@ class RodosConnection(object):
         """
         # rest request
         response = urlopen( self.rest_url + "/projects" )
-        proj_dict = json.load(reader(response),
-                              object_hook=datetime_parser)["content"]
+        res_data = json.loads(response.read().decode("utf-8"), object_hook=datetime_parser)
+        if "content" in res_data:
+            proj_dict = res_data["content"]
+        elif "_embedded" in res_data and "projects" in res_data["_embedded"]:
+            proj_dict = res_data["_embedded"]["projects"]
+        else:
+            proj_dict = res_data
         # create list of project classes
         projects = []
         for p in proj_dict:
@@ -351,8 +356,20 @@ class RodosConnection(object):
         Get listing of Nuclear Power plants
         """
         response = urlopen( self.rest_url + "/npps" )
-        npp_dict = json.load(reader(response),
-                             object_hook=datetime_parser)["content"]
+        res_data = json.loads(response.read().decode("utf-8"), object_hook=datetime_parser)
+        if "content" in res_data:
+            npp_dict = res_data["content"]
+        elif "_embedded" in res_data:
+            emb = res_data["_embedded"]
+            npp_dict = None
+            for k in emb:
+                if k.lower() == "npps":
+                    npp_dict = emb[k]
+                    break
+            if npp_dict is None:
+                npp_dict = res_data
+        else:
+            npp_dict = res_data
         return npp_dict
 
 class Project(object):
