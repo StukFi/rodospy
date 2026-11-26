@@ -304,7 +304,7 @@ class RodosConnection(object):
     The connection settings will be passed to other classes.
     """
     def __repr__(self):
-        return ("<RodosConnection %s | %s>" % (self.wps))
+        return ("<RodosConnection %s | %s>" % (self.wps, self.rest_url))
 
     def __init__(self,settings=None):
         "Initialize RODOS DB and WPS connection"
@@ -322,7 +322,7 @@ class RodosConnection(object):
         self.wps_capabilities = self.wps.getcapabilities()
         self.projects = self.get_projects()
 
-    def refresh_projects():
+    def refresh_projects(self):
         "get refreshed list of projects"
         self.projects = self.get_projects()
 
@@ -413,6 +413,7 @@ class Project(object):
         except:
             logger.debug( "Source term info is missuing" )
             self.sourcetermNuclides = []
+        self.tasks = []
         for t in details_dict["tasks"]:
             self.tasks.append ( Task(self,t,vector_t_indices,vector_z_indices) )
 
@@ -519,7 +520,8 @@ class Task(object):
                         key = from_rodos_nuclide(i.name)
                     except (IndexError,AttributeError) as error: # not nuclide 
                         pass
-                    self.total_dose[key] = i
+                    else:
+                        self.total_dose[key] = i
                 elif i.groupname=="Environmental_Uniform_Landuse":
                     self.land_use = i
                 elif i.groupname=="MPPtoADM_istabG":
@@ -1258,7 +1260,7 @@ class VectorGridSeries(object):
     def __repr__(self):
         return ("<VectorGridSeries %s | %s t: %i, z: %i>" % (self.groupname, 
                                                              self.name,
-                                                             self.t_index,
+                                                             self.time_index,
                                                              self.z_index))
 
     def get_filepath(self,time_columns="0-"):
